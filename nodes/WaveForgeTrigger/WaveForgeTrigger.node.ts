@@ -27,13 +27,20 @@ export class WaveForgeTrigger implements INodeType {
 		subtitle: '={{"On " + $parameter["event"]}}',
 		group: ['trigger'],
 		version: 1,
-		description: 'Bounded, best-effort coverage of the latest 50 renders per poll',
+		description: 'Fires when a render completes or fails (latest 50 renders per poll)',
 		defaults: { name: 'WaveForge Trigger' },
 		polling: true,
 		inputs: [],
 		outputs: [NodeConnectionTypes.Main],
 		credentials: [{ name: 'waveForgeApi', required: true }],
 		properties: [
+			{
+				displayName:
+					'A manual test returns one matching render and does not record it. The first automatic poll only records renders that are already completed or failed, and does not fire. Later polls see the latest 50 renders, so older or displaced ones can be missed.',
+				name: 'coverageNotice',
+				type: 'notice',
+				default: '',
+			},
 			{
 				displayName: 'Event',
 				name: 'event',

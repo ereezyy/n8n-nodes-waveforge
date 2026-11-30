@@ -1,7 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- test doubles for n8n contexts */
 import { describe, expect, it, vi } from 'vitest';
-import type { INodeProperties } from 'n8n-workflow';
+import { getVersionedNodeType, type INodeProperties, type INodeType } from 'n8n-workflow';
 import { WaveForge } from '../nodes/WaveForge/WaveForge.node';
+import { missingCreateSources } from '../nodes/WaveForge/resources/render';
 import { WaveForgeTrigger } from '../nodes/WaveForgeTrigger/WaveForgeTrigger.node';
 import { WaveForgeApi } from '../credentials/WaveForgeApi.credentials';
 import pkg from '../package.json';
@@ -15,13 +16,17 @@ const CONFIRMED = new Set([
 	'GET /api/v1/renders/{id}/output',
 ]);
 
-const node = new WaveForge();
-const ops = (resource: string) =>
+const waveforge = new WaveForge();
+const node = getVersionedNodeType(waveforge);
+const nodeV1 = getVersionedNodeType(waveforge, 1);
+const opsOf = (current: INodeType, resource: string) =>
 	(
-		node.description.properties.find(
+		current.description.properties.find(
 			(p) => p.name === 'operation' && p.displayOptions?.show?.resource?.includes(resource),
 		) as INodeProperties
 	).options as Array<{ value: string; routing: { request: { method: string; url: string } } }>;
+const ops = (resource: string) => opsOf(node, resource);
+const omitBlank = '={{$value || undefined}}';
 const normalize = (url: string) => url.replace(/^=/, '').replace(/\{\{[^}]+\}\}/g, '{id}');
 
 describe('package metadata', () => {
@@ -49,20 +54,44 @@ describe('credentials', () => {
 });
 
 describe('WaveForge node routing', () => {
-	it('uses only confirmed endpoints', () => {
-		const used = [...ops('render'), ...ops('preset')].map(
-			(o) => `${o.routing.request.method} ${normalize(o.routing.request.url)}`,
-		);
-		expect(used.sort()).toEqual([...CONFIRMED].sort());
+	it('defaults new nodes to version 2 and keeps version 1', () => {
+		expect(waveforge.currentVersion).toBe(2);
+		expect(node.description.version).toBe(2);
+		expect(nodeV1.description.version).toBe(1);
+	});
+	it('uses only confirmed endpoints on both node versions', () => {
+		for (const current of [node, nodeV1]) {
+			const used = [...opsOf(current, 'render'), ...opsOf(current, 'preset')].map(
+				(o) => `${o.routing.request.method} ${normalize(o.routing.request.url)}`,
+			);
+			expect(used.sort()).toEqual([...CONFIRMED].sort());
+		}
 	});
 	it('maps create fields to the CreateRender body', () => {
 		const props = node.description.properties;
 		const title = props.find((p) => p.name === 'title')!;
 		expect(title.required).toBe(true);
-		expect(title.routing?.send).toEqual({ type: 'body', property: 'title' });
+		expect(title.routing?.send).toMatchObject({ type: 'body', property: 'title' });
+		expect(title.routing?.send?.preSend).toHaveLength(1);
+		expect(props.find((p) => p.name === 'audioUrl')?.required).toBe(true);
+		expect(props.find((p) => p.name === 'imageUrl')?.required).toBe(true);
 		const extra = props.find((p) => p.name === 'additionalFields')!.options as INodeProperties[];
 		const sent = extra.map((o) => o.routing?.send?.property).sort();
-		expect(sent).toEqual([
+		expect(sent).toEqual(['artist', 'format', 'includeOutro', 'preset', 'resolution']);
+		for (const name of ['audioUrl', 'imageUrl', 'artist', 'preset', 'resolution']) {
+			const field =
+				name === 'artist' || name === 'preset' || name === 'resolution'
+					? extra.find((o) => o.name === name)
+					: props.find((p) => p.name === name);
+			expect(field?.routing?.send?.value).toBe(omitBlank);
+		}
+		const formats = (
+			extra.find((o) => o.name === 'format')!.options as Array<{ value: string }>
+		).map((o) => o.value);
+		expect(formats.sort()).toEqual(['canvas', 'landscape', 'square', 'vertical']);
+		const v1extra = nodeV1.description.properties.find((p) => p.name === 'additionalFields')!
+			.options as INodeProperties[];
+		expect(v1extra.map((o) => o.routing?.send?.property).sort()).toEqual([
 			'artist',
 			'audioKey',
 			'format',
@@ -72,10 +101,51 @@ describe('WaveForge node routing', () => {
 			'preset',
 			'resolution',
 		]);
-		const formats = (
-			extra.find((o) => o.name === 'format')!.options as Array<{ value: string }>
-		).map((o) => o.value);
-		expect(formats.sort()).toEqual(['canvas', 'landscape', 'square', 'vertical']);
+		expect(v1extra.find((o) => o.name === 'imageUrl')?.routing?.send?.value).toBe(omitBlank);
+	});
+	it('stops a create before the request when audio or image is missing', () => {
+		expect(missingCreateSources({ title: 'Title', audioUrl: '' })).toMatch(/audio/);
+		expect(missingCreateSources({ title: 'Title', audioUrl: '   ' })).toMatch(/audio/);
+		expect(
+			missingCreateSources({
+				title: 'Title',
+				audioUrl: 'https://example.com/audio.mp3',
+			}),
+		).toMatch(/image/);
+		expect(
+			missingCreateSources({
+				title: 'Title',
+				additionalFields: { audioKey: '', imageUrl: '' },
+			}),
+		).toMatch(/audio/);
+		expect(
+			missingCreateSources({
+				title: 'Title',
+				audioUrl: 'https://example.com/audio.mp3',
+				additionalFields: { imageKey: 'image/fixture' },
+			}),
+		).toBeUndefined();
+		expect(
+			missingCreateSources({
+				title: 'Title',
+				audioSource: 'key',
+				audioKey: 'audio/fixture',
+				imageSource: 'url',
+				imageUrl: 'https://example.com/image.png',
+			}),
+		).toBeUndefined();
+		const preSend = nodeV1.description.properties.find((p) => p.name === 'title')!.routing!.send!
+			.preSend![0];
+		const saved = {
+			name: 'WaveForge',
+			type: 'waveForge',
+			typeVersion: 1,
+			position: [0, 0] as [number, number],
+			parameters: { title: 'Title' },
+		};
+		return expect(preSend.call({ getNode: () => saved } as any, { url: '' })).rejects.toThrow(
+			/audio URL or audio key/,
+		);
 	});
 	it('URL-encodes render IDs', () => {
 		const get = ops('render').find((o) => o.value === 'get')!;
