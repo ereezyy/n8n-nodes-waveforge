@@ -1,4 +1,10 @@
-import type { INodeProperties } from 'n8n-workflow';
+import {
+	NodeOperationError,
+	type IDataObject,
+	type IExecuteSingleFunctions,
+	type IHttpRequestOptions,
+	type INodeProperties,
+} from 'n8n-workflow';
 
 const show = (operation: string[], extra?: Record<string, string[]>) => ({
 	show: { resource: ['render'], operation, ...extra },
@@ -89,6 +95,38 @@ const limit: INodeProperties = {
 	routing: { send: { type: 'query', property: 'limit' } },
 };
 
+const filled = (value: unknown) => typeof value === 'string' && value.trim().length > 0;
+
+export function missingCreateSources(parameters: IDataObject): string | undefined {
+	const additional = parameters.additionalFields;
+	const extra = additional && typeof additional === 'object' ? (additional as IDataObject) : {};
+	const audio =
+		filled(parameters.audioUrl) ||
+		filled(parameters.audioKey) ||
+		filled(extra.audioUrl) ||
+		filled(extra.audioKey);
+	const image =
+		filled(parameters.imageUrl) ||
+		filled(parameters.imageKey) ||
+		filled(extra.imageUrl) ||
+		filled(extra.imageKey);
+	if (!audio && !image) {
+		return 'Create needs an audio URL or audio key, and an image URL or image key.';
+	}
+	if (!audio) return 'Create needs an audio URL or audio key.';
+	if (!image) return 'Create needs an image URL or image key.';
+	return undefined;
+}
+
+async function requireCreateSources(
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	const message = missingCreateSources(this.getNode().parameters);
+	if (message) throw new NodeOperationError(this.getNode(), message);
+	return requestOptions;
+}
+
 const title: INodeProperties = {
 	displayName: 'Title',
 	name: 'title',
@@ -97,7 +135,9 @@ const title: INodeProperties = {
 	default: '',
 	displayOptions: show(['create']),
 	description: 'Track title shown in the video',
-	routing: { send: { type: 'body', property: 'title' } },
+	routing: {
+		send: { type: 'body', property: 'title', preSend: [requireCreateSources] },
+	},
 };
 
 const textBody = (property: string) => ({

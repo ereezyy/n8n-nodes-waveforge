@@ -7,6 +7,7 @@ import { describe, it, expect } from 'vitest';
 import { parse } from 'yaml';
 import { getVersionedNodeType, type INodeType } from 'n8n-workflow';
 import { WaveForge } from '../nodes/WaveForge/WaveForge.node';
+import { missingCreateSources } from '../nodes/WaveForge/resources/render';
 import { WaveForgeApi } from '../credentials/WaveForgeApi.credentials';
 import fixtures from '../contract/fixtures.json';
 import provenance from '../contract/provenance.json';
@@ -168,8 +169,21 @@ describe('independent pinned API contract', () => {
 				additionalFields: { imageUrl: '', audioKey: '' },
 			},
 		);
-		validateBody(v1.body);
 		expect(v1.body).toEqual({ title: 'Title' });
+		expect(
+			missingCreateSources({
+				title: 'Title',
+				audioUrl: '',
+				additionalFields: { imageUrl: '', audioKey: '' },
+			}),
+		).toMatch(/audio URL or audio key/);
+		expect(
+			missingCreateSources({
+				title: 'Title',
+				audioUrl: 'https://example.com/audio.mp3',
+				additionalFields: { imageUrl: 'https://example.com/image.png' },
+			}),
+		).toBeUndefined();
 	});
 	it('all advertised formats match the pinned enum and list limits match the contract', () => {
 		const extra = props.find((p) => p.name === 'additionalFields').options;

@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { getVersionedNodeType, type INodeProperties, type INodeType } from 'n8n-workflow';
 import { WaveForge } from '../nodes/WaveForge/WaveForge.node';
+import { missingCreateSources } from '../nodes/WaveForge/resources/render';
 import { WaveForgeTrigger } from '../nodes/WaveForgeTrigger/WaveForgeTrigger.node';
 import { WaveForgeApi } from '../credentials/WaveForgeApi.credentials';
 import pkg from '../package.json';
@@ -70,7 +71,8 @@ describe('WaveForge node routing', () => {
 		const props = node.description.properties;
 		const title = props.find((p) => p.name === 'title')!;
 		expect(title.required).toBe(true);
-		expect(title.routing?.send).toEqual({ type: 'body', property: 'title' });
+		expect(title.routing?.send).toMatchObject({ type: 'body', property: 'title' });
+		expect(title.routing?.send?.preSend).toHaveLength(1);
 		expect(props.find((p) => p.name === 'audioUrl')?.required).toBe(true);
 		expect(props.find((p) => p.name === 'imageUrl')?.required).toBe(true);
 		const extra = props.find((p) => p.name === 'additionalFields')!.options as INodeProperties[];
@@ -100,6 +102,50 @@ describe('WaveForge node routing', () => {
 			'resolution',
 		]);
 		expect(v1extra.find((o) => o.name === 'imageUrl')?.routing?.send?.value).toBe(omitBlank);
+	});
+	it('stops a create before the request when audio or image is missing', () => {
+		expect(missingCreateSources({ title: 'Title', audioUrl: '' })).toMatch(/audio/);
+		expect(missingCreateSources({ title: 'Title', audioUrl: '   ' })).toMatch(/audio/);
+		expect(
+			missingCreateSources({
+				title: 'Title',
+				audioUrl: 'https://example.com/audio.mp3',
+			}),
+		).toMatch(/image/);
+		expect(
+			missingCreateSources({
+				title: 'Title',
+				additionalFields: { audioKey: '', imageUrl: '' },
+			}),
+		).toMatch(/audio/);
+		expect(
+			missingCreateSources({
+				title: 'Title',
+				audioUrl: 'https://example.com/audio.mp3',
+				additionalFields: { imageKey: 'image/fixture' },
+			}),
+		).toBeUndefined();
+		expect(
+			missingCreateSources({
+				title: 'Title',
+				audioSource: 'key',
+				audioKey: 'audio/fixture',
+				imageSource: 'url',
+				imageUrl: 'https://example.com/image.png',
+			}),
+		).toBeUndefined();
+		const preSend = nodeV1.description.properties.find((p) => p.name === 'title')!.routing!.send!
+			.preSend![0];
+		const saved = {
+			name: 'WaveForge',
+			type: 'waveForge',
+			typeVersion: 1,
+			position: [0, 0] as [number, number],
+			parameters: { title: 'Title' },
+		};
+		return expect(preSend.call({ getNode: () => saved } as any, { url: '' })).rejects.toThrow(
+			/audio URL or audio key/,
+		);
 	});
 	it('URL-encodes render IDs', () => {
 		const get = ops('render').find((o) => o.value === 'get')!;

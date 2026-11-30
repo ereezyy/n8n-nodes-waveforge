@@ -21,7 +21,7 @@ The key is sent as `Authorization: Bearer <key>`. Never put it in workflow text 
 
 **WaveForge** node
 
-- Render → Create (`POST /api/v1/renders`): title, an audio source, and an image source. Each source is a public URL or a stored upload key. Also artist, preset, format (landscape, vertical, square, Spotify canvas), resolution, and include outro. Node version 2 asks for the audio and image sources on the form. Workflows saved on version 1 keep the earlier fields. Blank optional values are not sent.
+- Render → Create (`POST /api/v1/renders`): title, an audio source, and an image source. Each source is a public URL or a stored upload key. Also artist, preset, format (landscape, vertical, square, Spotify canvas), resolution, and include outro. Node version 2 asks for the audio and image sources on the form. Workflows saved on version 1 keep the earlier fields. A create without an audio source or an image source stops before the request, on both versions. Blank optional values are not sent.
 - Render → Get (`GET /api/v1/renders/{id}`): status (`pending`, `processing`, `completed`, `failed`) and progress
 - Render → Get Output (`GET /api/v1/renders/{id}/output`): video URL; returns 409 until the render is completed
 - Render → Get Many (`GET /api/v1/renders?limit=`)
