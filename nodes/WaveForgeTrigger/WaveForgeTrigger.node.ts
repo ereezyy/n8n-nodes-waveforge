@@ -36,7 +36,7 @@ export class WaveForgeTrigger implements INodeType {
 		properties: [
 			{
 				displayName:
-					'The first poll only records renders that are already completed or failed. Each later poll sees the latest 50 renders, so older or displaced ones can be missed.',
+					'A manual test returns one matching render and does not record it. The first automatic poll only records renders that are already completed or failed, and does not fire. Later polls see the latest 50 renders, so older or displaced ones can be missed.',
 				name: 'coverageNotice',
 				type: 'notice',
 				default: '',
