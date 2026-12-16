@@ -4,7 +4,7 @@ n8n community node for [WaveForge](https://waveforge.net): turn a track into a m
 
 ## Installation
 
-Release candidate: not yet published to npm. After publication, on a self-hosted n8n instance:
+Published on npm as `n8n-nodes-waveforge`. On a self-hosted n8n instance:
 
 1. Open **Settings → Community Nodes → Install** as the instance owner/admin.
 2. Enter `n8n-nodes-waveforge`, acknowledge the risks of installing community nodes, and select **Install**.
@@ -15,13 +15,13 @@ See [n8n community node installation](https://docs.n8n.io/integrations/community
 ## Credentials
 
 Obtain an API key from [WaveForge](https://waveforge.net) (see the [developer page](https://waveforge.net/developers)) and enter it in a **WaveForge API** credential in n8n.
-The key is sent as `Authorization: Bearer <key>`. Never put it in workflow text or source control. Live keys use videos from your WaveForge plan. Test keys (wf_test_…) don't use any videos and don't encode a real video. No test key was used for this package's mocked tests.
+The key is sent as `Authorization: Bearer <key>`. Never put it in workflow text or source control. Live keys use videos from your WaveForge plan. Test keys (`wf_test_…`) don't use any videos and don't encode a real video. No test key was used for this package's mocked tests.
 
 ## Operations
 
 **WaveForge** node
 
-- Render → Create (`POST /api/v1/renders`): title (required), audio URL, plus artist, preset, format (landscape, vertical, square, Spotify canvas), resolution, image URL, audio/image key, include outro
+- Render → Create (`POST /api/v1/renders`): title, an audio source, and an image source. Each source is a public URL or a stored upload key. Also artist, preset, format (landscape, vertical, square, Spotify canvas), resolution, and include outro. Node version 2 asks for the audio and image sources on the form. Workflows saved on version 1 keep the earlier fields. A create without an audio source or an image source stops before the request, on both versions. Blank optional values are not sent.
 - Render → Get (`GET /api/v1/renders/{id}`): status (`pending`, `processing`, `completed`, `failed`) and progress
 - Render → Get Output (`GET /api/v1/renders/{id}/output`): video URL; returns 409 until the render is completed
 - Render → Get Many (`GET /api/v1/renders?limit=`)

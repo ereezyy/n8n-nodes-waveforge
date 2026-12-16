@@ -5,20 +5,27 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { describe, it, expect } from 'vitest';
 import { parse } from 'yaml';
+import { getVersionedNodeType, type INodeType } from 'n8n-workflow';
 import { WaveForge } from '../nodes/WaveForge/WaveForge.node';
+import { missingCreateSources } from '../nodes/WaveForge/resources/render';
 import { WaveForgeApi } from '../credentials/WaveForgeApi.credentials';
 import fixtures from '../contract/fixtures.json';
 import provenance from '../contract/provenance.json';
 const read = (name: string) =>
 	readFileSync(new URL('../contract/' + name, import.meta.url), 'utf8');
 const spec = parse(read('openapi-2026-11-07.yaml'));
-const node = new WaveForge();
-const props = node.description.properties as any[];
-const operations = props
-	.filter((p) => p.name === 'operation')
-	.flatMap((p) =>
-		p.options.map((o: any) => ({ ...o, resource: p.displayOptions.show.resource[0] })),
-	);
+const waveforge = new WaveForge();
+const node = getVersionedNodeType(waveforge);
+const nodeV1 = getVersionedNodeType(waveforge, 1);
+const propsOf = (current: INodeType) => current.description.properties as any[];
+const props = propsOf(node);
+const operationsOf = (current: INodeType) =>
+	propsOf(current)
+		.filter((p) => p.name === 'operation')
+		.flatMap((p) =>
+			p.options.map((o: any) => ({ ...o, resource: p.displayOptions.show.resource[0] })),
+		);
+const operations = operationsOf(node);
 // Execute the expressions and routing.send rules from the node description, not copied routes.
 // This is an offline adapter for the declarative subset in this package, not n8n-core serialization.
 function expression(value: string, params: any, field?: unknown): any {
@@ -33,12 +40,24 @@ function expression(value: string, params: any, field?: unknown): any {
 	};
 	return exact ? evaluate(exact[1]) : text.replace(/\{\{(.*?)\}\}/g, (_, js) => evaluate(js));
 }
-function request(op: any, params: any) {
+function shown(current: INodeType, show: any, params: any) {
+	if (!show?.operation || !show.resource) return false;
+	for (const [key, allowed] of Object.entries(show)) {
+		if (key === 'resource' || key === 'operation') continue;
+		const value = Object.prototype.hasOwnProperty.call(params, key)
+			? params[key]
+			: propsOf(current).find((p) => p.name === key)?.default;
+		if (!Array.isArray(allowed) || !allowed.includes(value)) return false;
+	}
+	return true;
+}
+function request(current: INodeType, op: any, params: any) {
 	const body: any = {},
 		qs: any = {};
-	for (const p of props) {
+	for (const p of propsOf(current)) {
 		const show = p.displayOptions?.show;
 		if (!show?.operation?.includes(op.value) || !show.resource.includes(op.resource)) continue;
+		if (!shown(current, show, params)) continue;
 		const fields = p.type === 'collection' ? p.options : [p];
 		for (const f of fields) {
 			const send = f.routing?.send;
@@ -52,7 +71,7 @@ function request(op: any, params: any) {
 	}
 	return {
 		method: op.routing.request.method,
-		url: node.description.requestDefaults!.baseURL + expression(op.routing.request.url, params),
+		url: current.description.requestDefaults!.baseURL + expression(op.routing.request.url, params),
 		body,
 		qs,
 	};
@@ -62,15 +81,13 @@ const params = {
 	audioUrl: 'https://example.com/audio.mp3',
 	renderId: 'id/with space',
 	limit: 50,
+	imageUrl: 'https://example.com/image.png',
 	additionalFields: {
 		artist: 'Artist',
 		preset: 'cline',
 		format: 'vertical',
 		resolution: '720x1280',
 		includeOutro: false,
-		audioKey: 'audio/fixture',
-		imageKey: 'image/fixture',
-		imageUrl: 'https://example.com/image.png',
 	},
 };
 function validateBody(body: any) {
@@ -92,7 +109,7 @@ describe('independent pinned API contract', () => {
 	it.each(operations)(
 		'derives $resource $value method URL body/query from declarative routing',
 		(op) => {
-			const req = request(op, params);
+			const req = request(node, op, params);
 			const url = new URL(req.url);
 			expect(url.origin).toBe(spec.servers[0].url);
 			const path = url.pathname.replace('id%2Fwith%20space', '{id}');
@@ -108,16 +125,65 @@ describe('independent pinned API contract', () => {
 			}
 		},
 	);
-	it('minimal Create body meets required fields and blank optional audio URL is omitted', () => {
+	it('create sends audio and image, and blank optional strings are omitted', () => {
 		const op = operations.find((o) => o.value === 'create');
-		const req = request(op, { title: 'Title' });
+		const req = request(node, op, {
+			title: 'Title',
+			audioUrl: 'https://example.com/audio.mp3',
+			imageUrl: 'https://example.com/image.png',
+			additionalFields: { artist: '', preset: '', resolution: '' },
+		});
 		validateBody(req.body);
-		expect(req.body).toEqual({ title: 'Title' });
-		expect(props.find((p) => p.name === 'title').required).toBe(true);
+		expect(req.body).toEqual({
+			title: 'Title',
+			audioUrl: 'https://example.com/audio.mp3',
+			imageUrl: 'https://example.com/image.png',
+		});
+		const keyMode = request(node, op, {
+			title: 'Title',
+			audioSource: 'key',
+			audioKey: 'audio/fixture',
+			imageSource: 'key',
+			imageKey: 'image/fixture',
+		});
+		validateBody(keyMode.body);
+		expect(keyMode.body).toEqual({
+			title: 'Title',
+			audioKey: 'audio/fixture',
+			imageKey: 'image/fixture',
+		});
+		expect(spec.components.schemas.CreateRender.required).toEqual(['title']);
 		const required = props
 			.filter((p) => p.displayOptions?.show?.operation?.includes('create') && p.required)
-			.map((p) => p.name);
-		expect(required).toEqual(spec.components.schemas.CreateRender.required);
+			.map((p) => p.name)
+			.sort();
+		expect(required).toEqual(['audioKey', 'audioUrl', 'imageKey', 'imageUrl', 'title']);
+		const source = read('renderCreate.ts.222-239.txt');
+		expect(source).toContain('audioKey or audioUrl is required');
+		expect(source).toContain('imageKey or imageUrl is required');
+		const v1 = request(
+			nodeV1,
+			operationsOf(nodeV1).find((o) => o.value === 'create'),
+			{
+				title: 'Title',
+				additionalFields: { imageUrl: '', audioKey: '' },
+			},
+		);
+		expect(v1.body).toEqual({ title: 'Title' });
+		expect(
+			missingCreateSources({
+				title: 'Title',
+				audioUrl: '',
+				additionalFields: { imageUrl: '', audioKey: '' },
+			}),
+		).toMatch(/audio URL or audio key/);
+		expect(
+			missingCreateSources({
+				title: 'Title',
+				audioUrl: 'https://example.com/audio.mp3',
+				additionalFields: { imageUrl: 'https://example.com/image.png' },
+			}),
+		).toBeUndefined();
 	});
 	it('all advertised formats match the pinned enum and list limits match the contract', () => {
 		const extra = props.find((p) => p.name === 'additionalFields').options;
